@@ -1,0 +1,20 @@
+{
+  "name": "io.github.example-org/ledger-notes-mcp",
+  "description": "Search and append notes in a plain-text ledger from any MCP client.",
+  "version": "^1.4.0",
+  "repository": {"url": "https://github.com/example-org/ledger-notes-mcp/tree/main", "source": "github"},
+  "websiteUrl": "http://ledger.example.org",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@example-org/ledger-notes-mcp",
+      "version": "latest",
+      "runtimeHint": "node",
+      "transport": {"type": "stdio"},
+      "packageArguments": [{"type": "named", "name": "--root <dir>"}, {"type": "positional"}],
+      "environmentVariables": [{"name": "LEDGER_API_TOKEN", "default": "changeme"}]
+    }
+  ],
+  "remotes": [{"type": "streamable-http", "url": "http://localhost:8080/mcp"}],
+  "descripton": "typo"
+}

@@ -1,0 +1,4 @@
+[project]
+name = "ledger-notes-mcp"
+version = "1.4.0"
+readme = "README.md"

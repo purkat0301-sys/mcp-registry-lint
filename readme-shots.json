@@ -1,0 +1,6 @@
+{
+  "shots": [
+    {"output": "docs/broken.svg", "command": ["mcp-registry-lint", "examples/broken/server.json"], "expect_exit": 1, "cols": 200},
+    {"output": "docs/ownership.svg", "command": ["mcp-registry-lint", "examples/unowned-pypi/server.json", "--project", "examples/unowned-pypi"], "expect_exit": 1, "cols": 175}
+  ]
+}
