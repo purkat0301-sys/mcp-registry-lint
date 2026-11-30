@@ -116,3 +116,26 @@ Before the fixes the first batch (seed 11) had 36 documents where we were strict
 ## Not measured
 
 The `publish` and `extra` rule groups (registry allow-lists, size limits, the ownership check, heuristics) have no oracle here and are covered by unit tests only.
+
+## 4. Older schema versions (v0.2.0)
+
+Run on 2026-11-30 with `python eval/run_eval.py legacy --bases 20 --seed 13`, same oracle (`mcp-publisher validate` v1.8.21). 20 oracle-valid current-schema entries from the snapshot (10 with packages, 10 remote-only) were re-labelled with every older released schema version, `draft` and `2025-01-01`, in up to five variants each. Every label comes from the oracle. Run once, after the version rules were written.
+
+```
+documents: 511
+both say invalid: 249   both say valid: 262
+we say invalid, oracle valid (extra): 0   we say valid, oracle invalid (missed): 0
+verdict agreement: 100.00%   our precision vs oracle: 100.0%   recall vs oracle: 100.0%
+```
+
+| Variant | What changes |
+|---|---|
+| `as-is` | only `$schema` |
+| `drop-package-version` | every package loses `version` |
+| `snake-case-packages` | package fields renamed to the 2025-07-09 snake_case names |
+| `add-title-icons` | `title` and an `icons` entry added |
+| `remote-url-variables` | first remote gets a `{tenant}` URL and `variables` |
+
+What the oracle showed: unknown versions (`draft`, `2025-01-01`) are always rejected; 2025-07-09 files with packages are always rejected, with camelCase fields (schema: `registry_type` required) and with snake_case ones (the registry then sees an empty `registryType`); up to 2025-09-29 a package without `version` is rejected; newer fields (`title`, `icons`, remote `variables`) are accepted by older versions. The variants are mechanical, so this shows the rules agree with the oracle, not how often these cases occur.
+
+Re-scored with v0.2.0, section 1's 551 older-schema entries agree 551 of 551 (56 invalid, 495 valid). The 7 v0.1.0 misses were studied while writing the rules, so that is a development result.
