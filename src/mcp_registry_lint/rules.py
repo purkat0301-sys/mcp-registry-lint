@@ -21,6 +21,17 @@ from typing import Any
 from urllib.parse import urlsplit
 
 CURRENT_SCHEMA = "2025-12-11"
+# Released schema versions, oldest first. Facts per version come from the registry's
+# docs/reference/server-json/CHANGELOG.md; the behaviour of each was checked with
+# `mcp-publisher validate` (see docs/EVAL.md). Nothing is copied from the schema files.
+SCHEMA_VERSIONS = ("2025-07-09", "2025-09-16", "2025-09-29", "2025-10-11", "2025-10-17", "2025-12-11")
+# fields that first appeared in a version: (object kind, key) -> version
+INTRODUCED = {
+    ("server", "title"): "2025-10-11",
+    ("server", "icons"): "2025-10-11",
+    ("input", "placeholder"): "2025-10-11",
+    ("remote", "variables"): "2025-12-11",
+}
 MAX_SERVER_BYTES = 128 * 1024
 MAX_STRING_BYTES = 4 * 1024
 
@@ -572,8 +583,11 @@ def check(obj: Any) -> list[Issue]:
         m = SCHEMA_VERSION_RE.search(schema)
         if not m:
             c.add("schema-unparseable", "error", "$schema", f"cannot find a schema version in {schema}")
+        elif m.group(1) not in SCHEMA_VERSIONS:
+            c.add("schema-version-unknown", "error", "$schema", f"schema version {m.group(1)} is not a released version ({', '.join(SCHEMA_VERSIONS)}); the registry rejects it")
         elif m.group(1) != CURRENT_SCHEMA:
-            c.add("schema-deprecated", "warning", "$schema", f"schema {m.group(1)} is not the current version {CURRENT_SCHEMA}; the registry validates against the schema you name, this linter checks the current rules only")
+            c.add("schema-deprecated", "warning", "$schema", f"schema {m.group(1)} is not the current version {CURRENT_SCHEMA}; the registry validates against the schema you name, and so does this linter")
+            check_legacy(c, obj, m.group(1))
     for k in ("name", "description", "version"):
         require(c, obj, k, "")
     for k in ("name", "description", "version", "title", "websiteUrl"):
@@ -618,3 +632,64 @@ def check(obj: Any) -> list[Issue]:
             c.add("wrong-type", "error", "_meta", "the publisher-provided _meta entry must be an object")
     check_sizes(c, obj)
     return c.issues
+
+
+def check_legacy(c: Checker, obj: dict, version: str) -> None:
+    """Rules that differ for a file that names an older released schema version.
+
+    The registry reads every file into its current data model, then validates it
+    against the schema version the file names:
+      2025-07-09  packages use snake_case (`registry_type`) in that schema, but the
+                  registry reads camelCase (`registryType`), so no package can pass
+      <= 2025-09-29  every package needs a `version` (optional from 2025-10-11)
+    Fields added in later versions are accepted by the old schemas, but clients that
+    follow the old schema may ignore them; that is reported in the `extra` group.
+    """
+    packages = obj.get("packages") if isinstance(obj.get("packages"), list) else []
+    if version == "2025-07-09" and packages:
+        c.add("schema-legacy-packages", "error", "packages",
+              "schema 2025-07-09 names package fields in snake_case (registry_type) while the registry reads camelCase "
+              "(registryType), so a file with packages cannot pass; move to schema " + CURRENT_SCHEMA)
+    elif version <= "2025-09-29":
+        for i, pkg in enumerate(packages):
+            if isinstance(pkg, dict) and not (_is_str(pkg.get("version")) and pkg.get("version")):
+                c.add("package-version-required", "error", f"packages[{i}].version",
+                      f"schema {version} requires a version on every package (optional from 2025-10-11)")
+    newer = []
+    for (kind, key), since in INTRODUCED.items():
+        if version >= since:
+            continue
+        if kind == "server" and obj.get(key) is not None:
+            newer.append((key, key, since))
+        elif kind == "remote" and isinstance(obj.get("remotes"), list):
+            for i, r in enumerate(obj["remotes"]):
+                if isinstance(r, dict) and r.get(key) is not None:
+                    newer.append((f"remotes[{i}].{key}", key, since))
+        elif kind == "input":
+            for path, item in _inputs(obj):
+                if item.get(key) is not None:
+                    newer.append((f"{path}.{key}", key, since))
+    for path, key, since in newer:
+        c.add("field-newer-than-schema", "info", path,
+              f"{key} was added in schema {since}; the file names {version}, so tools that follow that schema may ignore it", "extra")
+
+
+def _inputs(obj: dict):
+    """(path, dict) for every argument, environment variable and header in packages and remotes."""
+    for key in ("packages", "remotes"):
+        items = obj.get(key)
+        if not isinstance(items, list):
+            continue
+        for i, it in enumerate(items):
+            if not isinstance(it, dict):
+                continue
+            groups = [("runtimeArguments", it), ("packageArguments", it), ("environmentVariables", it), ("headers", it)]
+            if isinstance(it.get("transport"), dict):
+                groups.append(("headers", it["transport"]))
+            for field, holder in groups:
+                vals = holder.get(field)
+                if isinstance(vals, list):
+                    base = f"{key}[{i}]" + (".transport" if holder is not it else "")
+                    for j, v in enumerate(vals):
+                        if isinstance(v, dict):
+                            yield f"{base}.{field}[{j}]", v

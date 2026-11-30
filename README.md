@@ -62,21 +62,22 @@ Options: `--strict`, `--level error|warning|info`, `--ignore code,code`, `--grou
 
 [docs/EVAL.md](docs/EVAL.md) has the numbers. The official `mcp-publisher validate` (v1.8.21) is the oracle: every "should this be valid" label comes from it, none from us.
 
-- On **6,000 live registry entries** (a snapshot of the public API, used for measurement only and not included here): agreement on 5,449 entries that use the current schema was 100% (2 invalid, 5,447 valid). On the 551 entries that name an older schema it was 98.7%, because the registry validates against the schema each file names and this tool checks the current rules only (see Limits).
+- On **6,000 live registry entries** (a snapshot of the public API, used for measurement only and not included here): agreement on 5,449 entries that use the current schema was 100% (2 invalid, 5,447 valid). On the 551 entries that name an older schema it was 98.7% for v0.1.0, which applied the current rules to every file. v0.2.0 applies the rules of the version a file names and agrees on all 551, but the 7 v0.1.0 misses were studied to write those rules, so that figure is a development result, not a claim.
+- **Older schema versions**: 511 documents made from 20 valid current-schema entries, re-labelled with each older released version, `draft` and an unreleased date, with and without package versions, snake_case package fields, newer fields (`title`, `icons`) and remote URL variables. The oracle labelled every document; v0.2.0 agreed on 511 of 511 (249 invalid, 262 valid). It was run once, after the rules were written, but the variants are mechanical, so it shows the version rules match, not how common these mistakes are.
 - 1,133 mechanical mutations of 25 valid entries (41 kinds of breakage plus 12 harmless changes as controls) and four batches of 2,000 randomly fuzzed entries were labelled by the oracle. The last batch was run once after the final fix and is the only one not used to find bugs; see the EVAL file for all of them.
 - Fuzzing found real bugs in the first version (a crash on unhashable values, `null` handled as an error although the registry treats it as unset, missing type checks); they are fixed and covered by tests.
-- 133 unit tests, on Python 3.10 to 3.13.
+- 149 unit tests, on Python 3.10 to 3.13.
 
 ## Limits
 
 - The `validate` group is compared with the oracle; the `publish` and `extra` groups are not. The oracle cannot check ownership or registry allow-lists without a published package, so those rules follow the registry documentation and are covered by unit tests only.
-- The registry validates a file against the schema version it names. This tool applies the current schema (2025-12-11) rules to every file and warns when the file names another one. Older schemas differ (for example snake_case field names), so for those files expect misses.
+- The registry validates a file against the schema version it names. This tool knows the released versions 2025-07-09 to 2025-12-11 and the rules that differ between them (an unknown version such as `draft` is an error; 2025-07-09 files with packages cannot pass; up to 2025-09-29 every package needs a `version`; fields newer than the named version get an `info` note). Other differences in older versions that the measurement did not exercise may still be missed.
 - It does not resolve DNS, fetch the package, check malware or vulnerability lists, or check that a remote URL answers. A remote host that does not resolve passes here and can still fail at publish time.
 - The `extra` checks are heuristics. `secret-not-marked` goes by variable names, and `secret-literal` only knows common token shapes.
 
 ## Compared with other options
 
-- **`mcp-publisher validate`** from [modelcontextprotocol/registry](https://github.com/modelcontextprotocol/registry) is the authority and is more complete: it uses the exact schema for each version. It is a Go binary, and its schema stage talks to the registry service (we saw it return the registry's HTTP 422 errors). Use it as the final check. This tool is the offline version for CI and editors, plus the local ownership check.
+- **`mcp-publisher validate`** from [modelcontextprotocol/registry](https://github.com/modelcontextprotocol/registry) is the authority and is more complete: it uses the exact schema file for each version. It is a Go binary, and its schema stage talks to the registry service (we saw it return the registry's HTTP 422 errors). Use it as the final check. This tool is the offline version for CI and editors, plus the local ownership check.
 - A GitHub search on 2026-11-29 for MCP registry validation found publishing helpers (for example actions that publish a `server.json` from CI) but no other offline validator. They were not run.
 
 ## Develop

@@ -7,6 +7,7 @@ themselves are never written into this repository.
   python eval/run_eval.py live      --servers FILE --binary PATH [--cache FILE]
   python eval/run_eval.py mutations --servers FILE --binary PATH [--bases N]
   python eval/run_eval.py fuzz      --servers FILE --binary PATH [--n N]
+  python eval/run_eval.py legacy    --servers FILE --binary PATH [--bases N]
 """
 
 from __future__ import annotations
@@ -247,10 +248,83 @@ def cmd_fuzz(a) -> int:
     return 0
 
 
+SNAKE = {"registryType": "registry_type", "registryBaseUrl": "registry_base_url", "fileSha256": "file_sha256",
+         "runtimeHint": "runtime_hint", "runtimeArguments": "runtime_arguments", "packageArguments": "package_arguments",
+         "environmentVariables": "environment_variables"}
+
+
+def _schema(doc, version):
+    d = json.loads(json.dumps(doc))
+    d["$schema"] = f"https://static.modelcontextprotocol.io/schemas/{version}/server.schema.json"
+    return d
+
+
+def legacy_variants(doc, version):
+    """(name, document) pairs: a current-valid entry re-labelled with an older or unknown schema version."""
+    out = [("as-is", _schema(doc, version))]
+    if doc.get("packages"):
+        d = _schema(doc, version)
+        for p in d["packages"]:
+            p.pop("version", None)
+        out.append(("drop-package-version", d))
+        d = _schema(doc, version)
+        d["packages"] = [{SNAKE.get(k, k): v for k, v in p.items()} for p in d["packages"]]
+        out.append(("snake-case-packages", d))
+    d = _schema(doc, version)
+    d["title"] = "Example title"
+    d["icons"] = [{"src": "https://example.com/icon.png", "mimeType": "image/png"}]
+    out.append(("add-title-icons", d))
+    if doc.get("remotes"):
+        d = _schema(doc, version)
+        d["remotes"][0]["url"] = "https://{tenant}.example.com/mcp"
+        d["remotes"][0]["variables"] = {"tenant": {"description": "Tenant id", "isRequired": True}}
+        out.append(("remote-url-variables", d))
+    return out
+
+
+def cmd_legacy(a) -> int:
+    from mcp_registry_lint.rules import SCHEMA_VERSIONS
+    docs = json.loads(Path(a.servers).read_text())
+    rnd = random.Random(a.seed)
+    current = [d for d in docs if CURRENT in str(d.get("$schema", ""))]
+    pool = rnd.sample([d for d in current if d.get("packages")], a.bases // 2) + \
+        rnd.sample([d for d in current if d.get("remotes") and not d.get("packages")], a.bases - a.bases // 2)
+    base_res = cached(a.binary, pool, Path(a.cache) if a.cache else None, a.workers)
+    bases = [d for d, r in zip(pool, base_res) if not inconclusive(r) and not oracle_invalid(r)]
+    versions = [v for v in SCHEMA_VERSIONS if v != CURRENT] + ["draft", "2025-01-01"]
+    jobs, meta = [], []
+    for v in versions:
+        for b in bases:
+            for name, d in legacy_variants(b, v):
+                jobs.append(d)
+                meta.append((v, name))
+    res = cached(a.binary, jobs, Path(a.cache) if a.cache else None, a.workers)
+    per = defaultdict(lambda: [0, 0, 0, 0])
+    rows, skipped = [], 0
+    for (v, name), doc, r in zip(meta, jobs, res):
+        if inconclusive(r):
+            skipped += 1
+            continue
+        o, m = oracle_invalid(r), ours_invalid(doc)
+        row = per[(v, name)]
+        row[0] += 1
+        row[1] += o
+        row[2] += m
+        row[3] += (o == m)
+        rows.append((o, m))
+    print(f"base documents: {len(bases)} oracle-valid current-schema entries (seed {a.seed}); no verdict: {skipped}")
+    print(f"{'schema':<12}{'variant':<24}{'n':>5}{'oracle':>8}{'ours':>6}{'agree':>7}")
+    for (v, name), (n, o, m, ag) in per.items():
+        print(f"{v:<12}{name:<24}{n:>5}{o:>8}{m:>6}{ag:>7}" + ("" if ag == n else "  <-- differs"))
+    print()
+    print(table(*_tally(rows)))
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("live", "mutations", "fuzz"):
+    for name in ("live", "mutations", "fuzz", "legacy"):
         s = sub.add_parser(name)
         s.add_argument("--servers", required=True)
         s.add_argument("--binary", required=True)
@@ -260,12 +334,15 @@ def main() -> int:
             s.add_argument("--bases", type=int, default=25)
             s.add_argument("--pool", type=int, default=6000)
             s.add_argument("--seed", type=int, default=7)
+        if name == "legacy":
+            s.add_argument("--bases", type=int, default=20)
+            s.add_argument("--seed", type=int, default=13)
         if name == "fuzz":
             s.add_argument("--n", type=int, default=1500)
             s.add_argument("--seed", type=int, default=11)
             s.add_argument("--dump", help="write disagreeing documents to FILE (stays outside the repo)")
     a = p.parse_args()
-    return {"live": cmd_live, "mutations": cmd_mutations, "fuzz": cmd_fuzz}[a.cmd](a)
+    return {"live": cmd_live, "mutations": cmd_mutations, "fuzz": cmd_fuzz, "legacy": cmd_legacy}[a.cmd](a)
 
 
 if __name__ == "__main__":
